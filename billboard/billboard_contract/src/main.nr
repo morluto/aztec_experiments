@@ -280,16 +280,23 @@ pub contract Billboard {
         amount: u128,
         secret: Field,
         message_leaf_index: Field,
-        portal: EthAddress,
     ) {
         let sender = self.msg_sender();
-        let now = self.context.get_anchor_block_header().timestamp();
+        let header = self.context.get_anchor_block_header();
+        let now = header.timestamp();
+        let addr = self.context.this_address();
+
+        let portal_set_slot = self.storage.portal_set.get_storage_slot();
+        let portal_set = public_storage_historical_read(header, portal_set_slot, addr);
+        assert(portal_set == 1, "Portal address not set");
+
+        let portal_slot = self.storage.portal_address.get_storage_slot();
+        let portal_field = public_storage_historical_read(header, portal_slot, addr);
+        let portal = EthAddress::from_field(portal_field);
 
         let content = get_deposit_msg_hash(depositor, amount);
         self.context.consume_l1_to_l2_message(content, [secret], portal, message_leaf_index);
 
-        let header = self.context.get_anchor_block_header();
-        let addr = self.context.this_address();
         let cd_slot = self.storage.base_cooldown.get_storage_slot();
         let md_slot = self.storage.min_deposit.get_storage_slot();
         let base_cooldown: u64 = (public_storage_historical_read(header, cd_slot, addr)) as u64;

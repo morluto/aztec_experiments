@@ -100,6 +100,7 @@ pub unconstrained fn setup_with_deposit(amount: u128) -> (TestEnvironment, Aztec
         env.deploy("@billboard_contract/Billboard").with_public_initializer(deployer, initializer);
 
     let portal = EthAddress::from_field(TEST_PORTAL);
+    env.call_private(deployer, Billboard::at(contract_address).update_portal(portal));
     let depositor = EthAddress::from_field(DEPOSITOR_ADDR);
     let content = get_deposit_msg_hash(depositor, amount);
     let leaf_index = env.send_l1_to_l2_message(content, TEST_SECRET, portal, contract_address);
@@ -107,7 +108,7 @@ pub unconstrained fn setup_with_deposit(amount: u128) -> (TestEnvironment, Aztec
     let deposit_time = env.last_block_timestamp();
     env.call_private(
         owner,
-        Billboard::at(contract_address).claim_deposit(depositor, amount, TEST_SECRET, leaf_index, portal),
+        Billboard::at(contract_address).claim_deposit(depositor, amount, TEST_SECRET, leaf_index),
     );
 
     (env, contract_address, owner, censor, deposit_time)
@@ -137,7 +138,7 @@ pub unconstrained fn setup_with_deposit_and_portal(amount: u128) -> (TestEnviron
     let deposit_time = env.last_block_timestamp();
     env.call_private(
         owner,
-        Billboard::at(contract_address).claim_deposit(depositor, amount, TEST_SECRET, leaf_index, portal),
+        Billboard::at(contract_address).claim_deposit(depositor, amount, TEST_SECRET, leaf_index),
     );
 
     (env, contract_address, owner, censor, deposit_time)
@@ -507,6 +508,39 @@ unconstrained fn test_set_moderation_policy_rejects_too_long() {
 // ============================================================
 
 #[test]
+unconstrained fn test_claim_deposit_accepts_message_from_configured_portal() {
+    let (env, contract_address, owner, _censor, _deposit_time) = setup_with_deposit(MIN_DEPOSIT);
+    let deposit = env.execute_utility(Billboard::at(contract_address).get_deposit_info(owner));
+    assert(deposit[0] == MIN_DEPOSIT as Field, "Expected deposit note from configured portal");
+}
+
+#[test(should_fail)]
+unconstrained fn test_claim_deposit_rejects_message_from_rogue_portal() {
+    let mut env = TestEnvironment::new();
+    let censor = env.create_light_account();
+    let owner = env.create_light_account();
+    let deployer = env.create_light_account();
+    let initializer = Billboard::interface().init(
+        MIN_DEPOSIT, BASE_COOLDOWN, censor, K, CENSOR_WINDOW, MAX_SAVE_UP, empty_policy(), 0,
+    );
+    let contract_address =
+        env.deploy("@billboard_contract/Billboard").with_public_initializer(deployer, initializer);
+
+    let configured_portal = EthAddress::from_field(TEST_PORTAL);
+    env.call_private(deployer, Billboard::at(contract_address).update_portal(configured_portal));
+
+    let rogue_portal = EthAddress::from_field(0xdeadbeef);
+    let depositor = EthAddress::from_field(DEPOSITOR_ADDR);
+    let content = get_deposit_msg_hash(depositor, MIN_DEPOSIT);
+    let leaf_index = env.send_l1_to_l2_message(content, TEST_SECRET, rogue_portal, contract_address);
+
+    env.call_private(
+        owner,
+        Billboard::at(contract_address).claim_deposit(depositor, MIN_DEPOSIT, TEST_SECRET, leaf_index),
+    );
+}
+
+#[test]
 unconstrained fn test_full_flow_first_post() {
     // Claim deposit → wait cooldown → first post (no screening needed)
     let (mut env, contract_address, owner, _censor, deposit_time) = setup_with_deposit(MIN_DEPOSIT);
@@ -560,13 +594,14 @@ unconstrained fn test_full_flow_deposit_below_minimum() {
     let contract_address =
         env.deploy("@billboard_contract/Billboard").with_public_initializer(deployer, initializer);
     let portal = EthAddress::from_field(TEST_PORTAL);
+    env.call_private(deployer, Billboard::at(contract_address).update_portal(portal));
     let depositor = EthAddress::from_field(DEPOSITOR_ADDR);
     let small_amount: u128 = MIN_DEPOSIT / 2;
     let content = get_deposit_msg_hash(depositor, small_amount);
     let leaf_index = env.send_l1_to_l2_message(content, TEST_SECRET, portal, contract_address);
     env.call_private(
         owner,
-        Billboard::at(contract_address).claim_deposit(depositor, small_amount, TEST_SECRET, leaf_index, portal),
+        Billboard::at(contract_address).claim_deposit(depositor, small_amount, TEST_SECRET, leaf_index),
     );
 }
 

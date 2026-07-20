@@ -1091,7 +1091,6 @@
       const amount = depositInfo.amount;
       const secret = new a.Fr(BigInt(depositInfo.secret) % a.Fr.MODULUS);
       const leafIndex = depositInfo.leafIndex;
-      const portalField = a.Fr.fromHexString(portalAddr);
 
       log('Claiming deposit on L2...', 'info');
       log('  Depositor:    ' + l1Account, 'info');
@@ -1129,7 +1128,7 @@
         try {
           await new Promise(r => setTimeout(r, 0)); // yield to UI thread
           const result = await withUserRetry(() => contract.methods.claim_deposit(
-            depositorField, amount, secret, leafIndex, portalField
+            depositorField, amount, secret, leafIndex
           ).send({ from: address }), 'Claim deposit tx');
           const receipt = result.receipt;
           log('  TX confirmed! Block: ' + receipt.blockNumber + ', Status: ' + receipt.status, 'success');
@@ -1858,12 +1857,11 @@
       log('  Waiting for L2 to ingest the L1 deposit (usually ~5-10 min)...', 'info');
       const depositorField = a.Fr.fromHexString(l1Account);
       const secret = new a.Fr(BigInt(depositInfo.secret) % a.Fr.MODULUS);
-      const portalField = a.Fr.fromHexString(portalAddr);
       const deadline = Date.now() + 15 * 60 * 1000; // 15 min max
       while (Date.now() < deadline) {
         try {
           await contract.methods.claim_deposit(
-            depositorField, depositInfo.amount, secret, depositInfo.leafIndex, portalField
+            depositorField, depositInfo.amount, secret, depositInfo.leafIndex
           ).simulate({ from: address });
           log('  L1->L2 message is available!', 'success');
           return;
