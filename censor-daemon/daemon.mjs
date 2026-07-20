@@ -331,13 +331,13 @@ async function processPost(post, policy) {
 
   if (post.flagged) {
     log('  #' + idx + ' already flagged, skipping.', 'dim');
-    return;
+    return true;
   }
 
   const text = post.text || '';
   if (!text.trim()) {
     log('  #' + idx + ' (empty), skipping.', 'dim');
-    return;
+    return true;
   }
 
   const preview = text.substring(0, 60).replace(/\n/g, ' ') + (text.length > 60 ? '...' : '');
@@ -346,20 +346,22 @@ async function processPost(post, policy) {
   const verdict = await moderatePost(text, policy, CONFIG.llamaPort);
   log('    LLM: ' + (verdict.isViolation ? 'VIOLATION' : 'OK') + ' — ' + verdict.reason.substring(0, 80), 'llm');
 
-  if (!verdict.isViolation) return;
+  if (!verdict.isViolation) return true;
 
   const responseText = verdict.reason.substring(0, 200);
   if (CONFIG.dryRun) {
     log('    [DRY RUN] Would flag post #' + idx + ' with: "' + responseText + '"', 'warn');
-    return;
+    return true;
   }
 
   log('    Flagging post #' + idx + ' via CLI...', 'warn');
   try {
     flagPost(idx, responseText);
     log('    ✅ Post #' + idx + ' flagged!', 'success');
+    return true;
   } catch (e) {
     log('    ❌ Failed to flag: ' + (e.message || e).substring(0, 200), 'error');
+    return false;
   }
 }
 
@@ -429,6 +431,13 @@ async function main() {
   let policy = null;
   let censorWindow = 0;
   let maxSaveUp = 0;
+  let fallbackPolicy;
+
+  if (fs.existsSync(CONFIG.policyFile)) {
+    fallbackPolicy = fs.readFileSync(CONFIG.policyFile, 'utf8').trim();
+  } else {
+    fallbackPolicy = 'No spam, advertising, profanity, or advocacy of violence.';
+  }
 
   // First fetch to read contract-level config (policy, censor_window)
   try {
@@ -447,11 +456,11 @@ async function main() {
 
   if (!policy) {
     if (fs.existsSync(CONFIG.policyFile)) {
-      policy = fs.readFileSync(CONFIG.policyFile, 'utf8').trim();
+      policy = fallbackPolicy;
       log('  Policy from file (' + policy.length + ' chars): ' + CONFIG.policyFile, 'success');
     } else {
       log('  No policy file, using default.', 'warn');
-      policy = 'No spam, advertising, profanity, or advocacy of violence.';
+      policy = fallbackPolicy;
     }
   }
   log('  Policy: ' + policy.substring(0, 80).replace(/\n/g, ' ') + '...', 'info');
@@ -459,6 +468,7 @@ async function main() {
   // Step 5: Process posts
   log('═══ Step 5: Fetch & process posts ═══', 'info');
   let lastProcessed = CONFIG.fromIndex - 1;
+  const completedPosts = new Set();
 
   async function pollAndProcess() {
     let data;
@@ -466,10 +476,19 @@ async function main() {
       data = fetchPosts();
     } catch (e) {
       log('Failed to fetch posts: ' + (e.message || e).substring(0, 200), 'error');
-      return;
+      return false;
     }
 
-    // Update censor_window if contract config changed
+    // Refresh the policy and censor window for every batch. An empty on-chain
+    // policy means the configured local policy remains the fallback.
+    const nextPolicy = typeof data.policy === 'string' && data.policy.trim().length > 0
+      ? data.policy.trim()
+      : fallbackPolicy;
+    if (nextPolicy !== policy) {
+      policy = nextPolicy;
+      log('  Moderation policy refreshed (' + policy.length + ' chars)', 'success');
+    }
+
     if (data.censorWindow) censorWindow = data.censorWindow;
 
     const count = data.count;
@@ -479,6 +498,7 @@ async function main() {
     // Collect unprocessed posts
     const newPosts = [];
     for (let i = lastProcessed + 1; i < count; i++) {
+      if (completedPosts.has(i)) continue;
       const post = data.posts.find(p => p.index === i);
       if (post) newPosts.push(post);
     }
@@ -496,6 +516,7 @@ async function main() {
       });
     }
 
+    let allCompleted = true;
     for (const post of newPosts) {
       // Warn if post is past the censor window
       const remaining = remainingWindow(post, censorWindow, nowSec);
@@ -504,15 +525,27 @@ async function main() {
       } else if (remaining !== null && remaining < 300) {
         log('  ⏰ #' + post.index + ' censor window expiring in ' + formatDuration(remaining), 'warn');
       }
-      await processPost(post, policy);
-      lastProcessed = Math.max(lastProcessed, post.index);
+      const completed = await processPost(post, policy);
+      if (!completed) {
+        allCompleted = false;
+        continue;
+      }
+      completedPosts.add(post.index);
+      while (completedPosts.delete(lastProcessed + 1)) lastProcessed++;
     }
+
+    return allCompleted;
   }
 
-  await pollAndProcess();
+  const pollSucceeded = await pollAndProcess();
 
   if (CONFIG.once) {
-    log('All posts processed (--once mode). Exiting.', 'success');
+    if (pollSucceeded) {
+      log('All posts processed (--once mode). Exiting.', 'success');
+    } else {
+      log('One or more posts remain unresolved (--once mode). Exiting with failure.', 'error');
+      proc.exitCode = 1;
+    }
     stopLlamaServer();
     return;
   }
@@ -521,20 +554,36 @@ async function main() {
   log('', 'info');
   log('Polling every ' + CONFIG.pollInterval + 's for new posts... (Ctrl+C to stop)', 'info');
 
-  const pollTimer = setInterval(async () => {
-    try { await pollAndProcess(); }
-    catch (e) { log('Poll error: ' + (e.message || e), 'error'); }
-  }, CONFIG.pollInterval * 1000);
-
-  // Graceful shutdown
+  let shuttingDown = false;
+  let wakePolling = null;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     log('\nShutting down...', 'info');
-    clearInterval(pollTimer);
+    if (wakePolling) wakePolling();
     stopLlamaServer();
-    proc.exit(0);
   };
   proc.on('SIGINT', shutdown);
   proc.on('SIGTERM', shutdown);
+
+  while (!shuttingDown) {
+    await new Promise(resolve => {
+      const timer = setTimeout(() => {
+        wakePolling = null;
+        resolve();
+      }, CONFIG.pollInterval * 1000);
+      wakePolling = () => {
+        clearTimeout(timer);
+        wakePolling = null;
+        resolve();
+      };
+    });
+
+    if (shuttingDown) break;
+
+    try { await pollAndProcess(); }
+    catch (e) { log('Poll error: ' + (e.message || e), 'error'); }
+  }
 }
 
 main().catch(e => {

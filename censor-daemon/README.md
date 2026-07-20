@@ -9,7 +9,7 @@ From any state, running `node daemon.mjs` will:
 1. **Download + compile llama.cpp** (if not already present) — clones `ggml.org/llama.cpp` and builds `llama-server` with cmake
 2. **Download the model** (if not already present) — fetches a ~1.4 GB Q4_K_M GGUF (Qwen3.5-2B by default)
 3. **Start llama-server** — local OpenAI-compatible API on `127.0.0.1:5090`
-4. **Read contract config** — fetches the on-chain moderation policy, censor window, and max save-up from the contract via `cli.mjs list --json`
+4. **Read contract config** — reads the moderation policy, censor window, and max save-up, then refreshes the policy and censor window while polling
 5. **Poll the billboard** — shells out to `cli.mjs list --json` to read all posts
 6. **Moderate each post** — sends the post + policy to the LLM, asks "VIOLATION or OK?"
 7. **Flag violations** — shells out to `cli.mjs declare-immoral` to flag the post on-chain
@@ -94,8 +94,8 @@ node daemon.mjs \
 
 - **`daemon.mjs`** — orchestration: llama.cpp setup, model download, llama-server management, polling loop, censor window awareness, CLI wrapper
 - **`moderation.mjs`** — LLM moderation logic (prompt construction, verdict parsing, LLM API call with `enable_thinking: false` for Qwen3.x models). Isomorphic — can be imported by daemon or test scripts.
-- **`test_moderation.mjs`** — unit tests for `parseVerdict` and prompt building (23 tests, no network required)
-- **`test_daemon.mjs`** — integration tests for daemon orchestration (14 tests, uses mock llama-server + mock CLI)
+- **`test_moderation.mjs`** — unit tests for `parseVerdict` and prompt building (26 tests, no network required)
+- **`test_daemon.mjs`** — integration tests for daemon orchestration (19 tests, uses mock llama-server + mock CLI)
 
 ## Moderation logic
 
@@ -103,7 +103,7 @@ The LLM is prompted with:
 - **System**: "You are a moderation bot for an anonymous billboard. Check if the post breaks any listed rule."
 - **User**: The policy rules + the post + "Does this post break any rule? Answer with ONLY: VIOLATION - <rule number> - <why> or OK"
 - **Thinking disabled**: The request includes `chat_template_kwargs: { enable_thinking: false }` which makes Qwen3.x models output a direct answer instead of spending tokens on reasoning. This field is ignored by non-Qwen models.
-- The response is parsed by `parseVerdict()` which scans from end for a line containing `VIOLATION` or `OK`.
+- The response is parsed by `parseVerdict()` which scans from the end for a complete `VIOLATION ...` or `OK` line.
 - **Conservative default**: if no clear signal is found, the post is NOT flagged.
 - Thinking models: if `content` is empty, falls back to `reasoning_content`.
 
@@ -127,17 +127,17 @@ The LLM is prompted with:
 bash censor-daemon/run_tests.sh
 
 # Or individually:
-node censor-daemon/test_moderation.mjs   # 23 unit tests
-node censor-daemon/test_daemon.mjs       # 14 integration tests
+node censor-daemon/test_moderation.mjs   # 26 unit tests
+node censor-daemon/test_daemon.mjs       # 19 integration tests
 ```
 
 ### Test coverage
 
-**Unit tests** (`test_moderation.mjs`, 23 tests):
-- `parseVerdict`: simple VIOLATION/OK, thinking model outputs, case insensitivity, reason truncation, "scan from end" ordering, NOT A VIOLATION/NO VIOLATION handling, empty/random text defaults, markdown formatting
+**Unit tests** (`test_moderation.mjs`, 26 tests):
+- `parseVerdict`: strict VIOLATION/OK lines, substring rejection, thinking model outputs, case insensitivity, reason truncation, "scan from end" ordering, empty/random text defaults, markdown formatting
 - Prompt building: system prompt, user prompt with policy + post, empty posts, posts with quotes
 
-**Integration tests** (`test_daemon.mjs`, 14 tests):
+**Integration tests** (`test_daemon.mjs`, 19 tests):
 - Dry-run violation detection and OK verdicts
 - Skipping already-flagged and empty posts
 - Thinking model fallback (reasoning_content)
@@ -146,7 +146,11 @@ node censor-daemon/test_daemon.mjs       # 14 integration tests
 - `--from` index skipping
 - Non-dry-run actually calls `declare-immoral`
 - **Policy from contract** (on-chain policy takes priority)
+- **Policy refresh** on later polling batches
 - **Policy fallback** to local file when contract has none
+- **Serialized polling** when moderation takes longer than the polling interval
+- **Failed flag retry** without advancing the processing cursor, including urgency-sorted posts
+- **Non-zero `--once` exit** when a flag remains unresolved
 - **Censor window warnings** (past window, about to expire)
 - **Urgency-based prioritization** (oldest unflagged posts first)
 
@@ -157,8 +161,8 @@ censor-daemon/
 ├── daemon.mjs              — daemon orchestrator (~500 lines)
 ├── moderation.mjs          — LLM moderation logic (testable module)
 ├── policy.txt              — default moderation policy (fallback)
-├── test_moderation.mjs     — unit tests for moderation parsing (23 tests)
-├── test_daemon.mjs         — integration tests with mock infra (14 tests)
+├── test_moderation.mjs     — unit tests for moderation parsing (26 tests)
+├── test_daemon.mjs         — integration tests with mock infra (19 tests)
 ├── run_tests.sh            — test runner script
 ├── README.md               — this file
 ├── llama.cpp/              — cloned + compiled (auto-generated, gitignored)

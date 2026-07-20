@@ -93,6 +93,22 @@ test('random text without VIOLATION or OK defaults to OK', () => {
   assertFalse(v.isViolation);
 });
 
+test('words containing OK are not accepted as verdicts', () => {
+  const v = parseVerdict('COOKBOOK');
+  assertFalse(v.isViolation);
+  assertTrue(v.reason.includes('No clear violation signal'));
+});
+
+test('NON-VIOLATION is not accepted as a violation verdict', () => {
+  const v = parseVerdict('NON-VIOLATION');
+  assertFalse(v.isViolation);
+});
+
+test('a sentence containing VIOLATION is not accepted as a verdict', () => {
+  const v = parseVerdict('The word VIOLATION appears in this analysis.');
+  assertFalse(v.isViolation);
+});
+
 test('VIOLATION with extra whitespace', () => {
   const v = parseVerdict('  VIOLATION   -   3   -   Spam  ');
   assertTrue(v.isViolation);
@@ -109,14 +125,13 @@ test('multiple lines, VIOLATION is last', () => {
 });
 
 test('VIOLATION appears before OK — OK wins (scanned from end)', () => {
-  const text = `VIOLATION - 1 - Maybe spam\nActually on reflection this is OK`;
+  const text = `VIOLATION - 1 - Maybe spam\nActually on reflection this is fine.\nOK`;
   const v = parseVerdict(text);
-  // The last line is "Actually on reflection this is OK" which contains "OK"
   assertFalse(v.isViolation);
 });
 
 test('OK appears before VIOLATION — VIOLATION wins (scanned from end)', () => {
-  const text = `OK this seems fine\nWait, actually VIOLATION - 2 - Profanity detected`;
+  const text = `OK\nWait, this needs another look.\nVIOLATION - 2 - Profanity detected`;
   const v = parseVerdict(text);
   assertTrue(v.isViolation);
   assertEqual(v.reason, '2 - Profanity detected');

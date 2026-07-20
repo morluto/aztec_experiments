@@ -41,27 +41,28 @@ OK`;
 //   OK
 //
 // Thinking models may put reasoning before the final answer.
-// Strategy: scan from end for a line starting with VIOLATION or OK.
+// Strategy: scan from end for a complete line matching VIOLATION or OK.
 // Extract the explanation after VIOLATION.
 // Default: OK (conservative — don't flag when unclear).
 //
 export function parseVerdict(fullText) {
   const lines = fullText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
 
-  // Scan from end for a line containing VIOLATION or OK.
+  // Scan from end for a complete VIOLATION or OK line.
   // The first match from the end wins (the model's final answer).
   for (let i = lines.length - 1; i >= 0; i--) {
-    const upper = lines[i].toUpperCase();
-    const isNotViolation = upper.includes('NOT A VIOLATION') || upper.includes('NO VIOLATION');
+    // Some models wrap the final answer in Markdown bold markers. Strip only
+    // that wrapper, then anchor the verdict so words such as BOOK or
+    // NON-VIOLATION cannot be mistaken for decisions.
+    const verdictLine = lines[i].replace(/^\*\*(.*)\*\*$/, '$1').trim();
+    const violation = verdictLine.match(/^VIOLATION(?:\s*-\s*(.*))?$/i);
 
-    if (upper.includes('VIOLATION') && !isNotViolation) {
-      // Extract reason from same line: "VIOLATION - <rule> - <why>"
-      const after = lines[i].replace(/^.*?VIOLATION\s*-?\s*/i, '').trim();
-      const reason = (after || lines.slice(0, i).join(' ').trim() || 'Violates moderation policy').substring(0, 200);
+    if (violation) {
+      const reason = (violation[1]?.trim() || 'Violates moderation policy').substring(0, 200);
       return { isViolation: true, reason };
     }
 
-    if (upper.includes('OK') || isNotViolation) {
+    if (/^OK$/i.test(verdictLine)) {
       return { isViolation: false, reason: 'No violation' };
     }
   }

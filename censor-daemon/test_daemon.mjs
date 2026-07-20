@@ -56,6 +56,9 @@ class MockLlamaServer {
     this.port = port;
     this.responses = responses; // function(postText) => { content, reasoning_content }
     this.requests = [];
+    this.prompts = [];
+    this.activeRequests = 0;
+    this.maxActiveRequests = 0;
     this.server = null;
   }
 
@@ -78,16 +81,24 @@ class MockLlamaServer {
             const postMatch = userPrompt.match(/Post:\s*"([\s\S]*)"/);
             const actualPost = postMatch ? postMatch[1] : '';
             this.requests.push(actualPost);
+            this.prompts.push(userPrompt);
             const resp = this.responses(actualPost);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({
-              choices: [{
-                message: {
-                  content: resp.content || '',
-                  reasoning_content: resp.reasoning_content || '',
-                },
-              }],
-            }));
+            this.activeRequests++;
+            this.maxActiveRequests = Math.max(this.maxActiveRequests, this.activeRequests);
+            const sendResponse = () => {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({
+                choices: [{
+                  message: {
+                    content: resp.content || '',
+                    reasoning_content: resp.reasoning_content || '',
+                  },
+                }],
+              }));
+              this.activeRequests--;
+            };
+            if (resp.delayMs) setTimeout(sendResponse, resp.delayMs);
+            else sendResponse();
             return;
           }
           res.writeHead(404);
@@ -112,32 +123,48 @@ class MockLlamaServer {
 class MockCli {
   constructor(scriptPath, behavior) {
     this.scriptPath = scriptPath;
-    this.behavior = behavior; // { posts: [...], flagCalls: [] }
-    this.flagCalls = [];
-    this.listCalls = 0;
+    this.statePath = scriptPath + '.state.json';
+    this.behavior = behavior;
+    fs.writeFileSync(this.statePath, JSON.stringify({ listCalls: 0, flagCalls: [] }));
     this._writeScript();
   }
 
   _writeScript() {
-    const self = this;
+    const listResponses = (this.behavior.listResponses || [this.behavior]).map(response => ({
+      count: response.posts.length,
+      posts: response.posts,
+      censor: '0x000fdd755b5c59a56e6957dbcff8889fe9e5f3c5d6496426c9efcbed92ebb77a',
+      kMultiplier: 4,
+      censorWindow: response.censorWindow ?? 3600,
+      maxSaveUp: response.maxSaveUp ?? 16,
+      policy: response.policy ?? '',
+    }));
     const script = `#!/usr/bin/env node
 const fs = require('fs');
 const args = process.argv.slice(2);
 const action = args[0];
+const statePath = ${JSON.stringify(this.statePath)};
+const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+const listResponses = ${JSON.stringify(listResponses)};
 
 if (action === 'list' && args.includes('--json')) {
-  process.stdout.write(JSON.stringify({
-    count: ${JSON.stringify(this.behavior.posts.length)},
-    posts: ${JSON.stringify(this.behavior.posts)},
-    censor: "0x000fdd755b5c59a56e6957dbcff8889fe9e5f3c5d6496426c9efcbed92ebb77a",
-    kMultiplier: 4,
-    censorWindow: ${JSON.stringify(this.behavior.censorWindow || 3600)},
-    maxSaveUp: ${JSON.stringify(this.behavior.maxSaveUp || 16)},
-    policy: ${JSON.stringify(this.behavior.policy || '')}
-  }));
+  const responseIndex = Math.min(state.listCalls, listResponses.length - 1);
+  state.listCalls++;
+  fs.writeFileSync(statePath, JSON.stringify(state));
+  process.stdout.write(JSON.stringify(listResponses[responseIndex]));
 } else if (action === 'declare-immoral') {
   const idx = args[args.indexOf('--post-index') + 1];
   const resp = args[args.indexOf('--censor-response') + 1];
+  state.flagCalls.push({ index: Number(idx), response: resp });
+  fs.writeFileSync(statePath, JSON.stringify(state));
+  const failuresByIndex = ${JSON.stringify(this.behavior.failFlagAttemptsByIndex ?? {})};
+  const attemptsForPost = state.flagCalls.filter(call => call.index === Number(idx)).length;
+  const shouldFailGlobally = state.flagCalls.length <= ${JSON.stringify(this.behavior.failFlagAttempts ?? 0)};
+  const shouldFailForPost = attemptsForPost <= (failuresByIndex[idx] || 0);
+  if (shouldFailGlobally || shouldFailForPost) {
+    process.stderr.write("Flag transaction failed\\n");
+    process.exit(1);
+  }
   process.stderr.write("Flagging post " + idx + " with: " + resp + "\\n");
   process.stdout.write("Transaction mined\\n");
 } else {
@@ -149,8 +176,13 @@ if (action === 'list' && args.includes('--json')) {
     fs.chmodSync(this.scriptPath, 0o755);
   }
 
+  readState() {
+    return JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
+  }
+
   cleanup() {
     try { fs.unlinkSync(this.scriptPath); } catch {}
+    try { fs.unlinkSync(this.statePath); } catch {}
   }
 }
 
@@ -468,6 +500,138 @@ async function main() {
     }
   });
 
+  await test('--once exits non-zero when a flag transaction fails', async () => {
+    const posts = [
+      { index: 0, text: 'SPAM BUY NOW', flagged: false },
+    ];
+    const mockCli = new MockCli(MOCK_CLI, { posts, failFlagAttempts: 1 });
+    const mockServer = new MockLlamaServer(MOCK_PORT, () => ({
+      content: 'VIOLATION - 1 - advertising spam',
+    }));
+    await mockServer.start();
+
+    try {
+      const result = await runDaemon([
+        '--portal-address', '0x1234',
+        '--censor-wallet', '/dev/null',
+        '--cli', MOCK_CLI,
+        '--llama-port', String(MOCK_PORT),
+        '--once',
+        '--skip-bootstrap',
+        '--model', path.join(__dirname, 'test_dummy_model.gguf'),
+      ]);
+
+      assertTrue(result.exitCode !== 0, 'should surface the unresolved flag failure');
+      assertTrue(result.stdout.includes('unresolved'), 'should identify unresolved work');
+      assertEqual(mockCli.readState().flagCalls.length, 1, 'should attempt the flag once');
+    } finally {
+      await mockServer.stop();
+      mockCli.cleanup();
+    }
+  });
+
+  await test('keeps a failed flag eligible while processing later posts', async () => {
+    const posts = [
+      { index: 0, text: 'First violation', flagged: false },
+      { index: 1, text: 'Second violation', flagged: false },
+    ];
+    const mockCli = new MockCli(MOCK_CLI, { posts, failFlagAttempts: 1 });
+    const mockServer = new MockLlamaServer(MOCK_PORT, () => ({
+      content: 'VIOLATION - 1 - advertising spam',
+    }));
+    await mockServer.start();
+
+    try {
+      await runDaemon([
+        '--portal-address', '0x1234',
+        '--censor-wallet', '/dev/null',
+        '--cli', MOCK_CLI,
+        '--llama-port', String(MOCK_PORT),
+        '--poll-interval', '1',
+        '--skip-bootstrap',
+        '--model', path.join(__dirname, 'test_dummy_model.gguf'),
+      ], 5000);
+
+      const attemptedIndices = mockCli.readState().flagCalls.map(call => call.index);
+      assertEqual(JSON.stringify(attemptedIndices), JSON.stringify([0, 1, 0]),
+        'should process later posts and retry the unresolved post');
+    } finally {
+      await mockServer.stop();
+      mockCli.cleanup();
+    }
+  });
+
+  await test('retains an unresolved earlier index after urgency sorting', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const posts = [
+      { index: 0, text: 'Newer violation', flagged: false, timestamp: nowSec - 100 },
+      { index: 1, text: 'Older violation', flagged: false, timestamp: nowSec - 3500 },
+    ];
+    const mockCli = new MockCli(MOCK_CLI, {
+      posts,
+      failFlagAttemptsByIndex: { 0: 1 },
+    });
+    const mockServer = new MockLlamaServer(MOCK_PORT, () => ({
+      content: 'VIOLATION - 1 - advertising spam',
+    }));
+    await mockServer.start();
+
+    try {
+      await runDaemon([
+        '--portal-address', '0x1234',
+        '--censor-wallet', '/dev/null',
+        '--cli', MOCK_CLI,
+        '--llama-port', String(MOCK_PORT),
+        '--poll-interval', '1',
+        '--skip-bootstrap',
+        '--model', path.join(__dirname, 'test_dummy_model.gguf'),
+      ], 5000);
+
+      const attemptedIndices = mockCli.readState().flagCalls.map(call => call.index);
+      assertEqual(JSON.stringify(attemptedIndices), JSON.stringify([1, 0, 0]),
+        'an earlier unresolved index should remain eligible for retry');
+    } finally {
+      await mockServer.stop();
+      mockCli.cleanup();
+    }
+  });
+
+  await test('does not start a poll while the previous poll is still running', async () => {
+    const post = { index: 0, text: 'Slow moderation request', flagged: false };
+    const mockCli = new MockCli(MOCK_CLI, {
+      posts: [],
+      listResponses: [
+        { posts: [] },
+        { posts: [] },
+        { posts: [post] },
+      ],
+    });
+    const mockServer = new MockLlamaServer(MOCK_PORT, () => ({
+      content: 'OK',
+      delayMs: 2500,
+    }));
+    await mockServer.start();
+
+    try {
+      await runDaemon([
+        '--portal-address', '0x1234',
+        '--censor-wallet', '/dev/null',
+        '--cli', MOCK_CLI,
+        '--llama-port', String(MOCK_PORT),
+        '--poll-interval', '1',
+        '--dry-run',
+        '--skip-bootstrap',
+        '--model', path.join(__dirname, 'test_dummy_model.gguf'),
+      ], 4500);
+
+      assertEqual(mockServer.maxActiveRequests, 1,
+        'polling should own at most one active moderation request');
+    } finally {
+      await mockServer.stop();
+      mockCli.cleanup();
+    }
+  });
+
   // Test 10: Reads policy from contract (on-chain policy takes priority)
   await test('reads policy from contract output', async () => {
     const posts = [
@@ -494,6 +658,44 @@ async function main() {
         'should indicate policy was read from contract');
       // Verify the mock server received the on-chain policy in the prompt
       assertEqual(mockServer.requests.length, 1, 'should call LLM once');
+    } finally {
+      await mockServer.stop();
+      mockCli.cleanup();
+    }
+  });
+
+  await test('refreshes the on-chain policy before each polling batch', async () => {
+    const firstPolicy = 'No advertising';
+    const updatedPolicy = 'No advertising or profanity';
+    const firstPost = { index: 0, text: 'First post', flagged: false };
+    const secondPost = { index: 1, text: 'Second post', flagged: false };
+    const mockCli = new MockCli(MOCK_CLI, {
+      posts: [],
+      listResponses: [
+        { posts: [], policy: firstPolicy },
+        { posts: [firstPost], policy: firstPolicy },
+        { posts: [firstPost, secondPost], policy: updatedPolicy },
+      ],
+    });
+    const mockServer = new MockLlamaServer(MOCK_PORT, () => ({ content: 'OK' }));
+    await mockServer.start();
+
+    try {
+      await runDaemon([
+        '--portal-address', '0x1234',
+        '--censor-wallet', '/dev/null',
+        '--cli', MOCK_CLI,
+        '--llama-port', String(MOCK_PORT),
+        '--poll-interval', '1',
+        '--dry-run',
+        '--skip-bootstrap',
+        '--model', path.join(__dirname, 'test_dummy_model.gguf'),
+      ], 4000);
+
+      assertTrue(mockServer.prompts[0]?.includes(firstPolicy),
+        'first polling batch should use the initial policy');
+      assertTrue(mockServer.prompts[1]?.includes(updatedPolicy),
+        'later polling batch should use the updated on-chain policy');
     } finally {
       await mockServer.stop();
       mockCli.cleanup();
