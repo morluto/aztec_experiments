@@ -17,6 +17,7 @@
 // ============================================================
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';
@@ -119,11 +120,15 @@ class MockCli {
   }
 
   _writeScript() {
-    const self = this;
     const script = `#!/usr/bin/env node
 const fs = require('fs');
 const args = process.argv.slice(2);
 const action = args[0];
+const capturePath = ${JSON.stringify(this.behavior.capturePath || null)};
+
+if (capturePath) {
+  fs.appendFileSync(capturePath, JSON.stringify(args) + "\\n");
+}
 
 if (action === 'list' && args.includes('--json')) {
   process.stdout.write(JSON.stringify({
@@ -468,7 +473,57 @@ async function main() {
     }
   });
 
-  // Test 10: Reads policy from contract (on-chain policy takes priority)
+  // Test 10: CLI arguments are passed literally without shell interpretation
+  await test('passes hostile censor responses to the CLI as literal argv values', async () => {
+    const capturePath = path.join(__dirname, `test_cli_args-${process.pid}.jsonl`);
+    const dollarMarker = path.join(os.tmpdir(), `billboard-dollar-${process.pid}`);
+    const backtickMarker = path.join(os.tmpdir(), `billboard-backtick-${process.pid}`);
+    const portalAddress = '0x1234\nwith-literal-newline';
+    const reason = `literal "quote" $(touch ${dollarMarker}) \`touch ${backtickMarker}\` \\ ; semicolon`;
+    const posts = [
+      { index: 0, text: 'Trigger the hostile response', flagged: false },
+    ];
+    const mockCli = new MockCli(MOCK_CLI, { posts, capturePath });
+    const mockServer = new MockLlamaServer(MOCK_PORT, () => ({
+      content: `VIOLATION - 1 - ${reason}`,
+    }));
+    await mockServer.start();
+
+    try {
+      const result = await runDaemon([
+        '--portal-address', portalAddress,
+        '--censor-wallet', '/dev/null',
+        '--cli', MOCK_CLI,
+        '--llama-port', String(MOCK_PORT),
+        '--once',
+        '--skip-bootstrap',
+        '--model', path.join(__dirname, 'test_dummy_model.gguf'),
+      ]);
+
+      assertEqual(result.exitCode, 0, 'daemon should complete successfully');
+      assertFalse(fs.existsSync(dollarMarker), '$() must not execute');
+      assertFalse(fs.existsSync(backtickMarker), 'backticks must not execute');
+
+      const calls = fs.readFileSync(capturePath, 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      const flagCall = calls.find(call => call[0] === 'declare-immoral');
+      assertTrue(flagCall, 'mock CLI should receive declare-immoral');
+      assertEqual(flagCall[flagCall.indexOf('--censor-response') + 1], `1 - ${reason}`,
+        'quotes, substitutions, backticks, backslashes, and semicolons should remain literal');
+      assertEqual(flagCall[flagCall.indexOf('--portal-address') + 1], portalAddress,
+        'newlines should remain literal');
+    } finally {
+      await mockServer.stop();
+      mockCli.cleanup();
+      for (const testPath of [capturePath, dollarMarker, backtickMarker]) {
+        try { fs.unlinkSync(testPath); } catch {}
+      }
+    }
+  });
+
+  // Test 11: Reads policy from contract (on-chain policy takes priority)
   await test('reads policy from contract output', async () => {
     const posts = [
       { index: 0, text: 'Hello world', flagged: false },
@@ -500,7 +555,7 @@ async function main() {
     }
   });
 
-  // Test 11: Falls back to local policy file when contract has no policy
+  // Test 12: Falls back to local policy file when contract has no policy
   await test('falls back to local policy file when contract policy is empty', async () => {
     const posts = [
       { index: 0, text: 'Hello', flagged: false },
@@ -536,7 +591,7 @@ async function main() {
     }
   });
 
-  // Test 12: Censor window — warns on posts past the window
+  // Test 13: Censor window — warns on posts past the window
   await test('warns on posts past the censor window', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const posts = [
@@ -566,7 +621,7 @@ async function main() {
     }
   });
 
-  // Test 13: Censor window — warns on posts about to expire
+  // Test 14: Censor window — warns on posts about to expire
   await test('warns on posts about to expire in censor window', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const posts = [
@@ -596,7 +651,7 @@ async function main() {
     }
   });
 
-  // Test 14: Censor window — prioritizes oldest unflagged posts first
+  // Test 15: Censor window — prioritizes oldest unflagged posts first
   await test('processes oldest unflagged posts first (censor window urgency)', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const posts = [

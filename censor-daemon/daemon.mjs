@@ -45,7 +45,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { execSync, spawn } from 'child_process';
+import { execFileSync, execSync, spawn } from 'child_process';
 import { moderatePost, parseVerdict } from './moderation.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -299,10 +299,11 @@ function runCli(actionArgs) {
   const allArgs = [actionArgs[0], ...cliBaseArgs(), ...actionArgs.slice(1)];
   log('  $ node cli.mjs ' + allArgs.join(' '), 'dim');
   try {
-    return execSync(`node "${CONFIG.cliPath}" ${allArgs.map(a => `"${a.replace(/"/g, '\\"')}"`).join(' ')}`, {
+    return execFileSync(proc.execPath, [CONFIG.cliPath, ...allArgs], {
       encoding: 'utf8',
       timeout: 300000,
       maxBuffer: 10 * 1024 * 1024,
+      shell: false,
     });
   } catch (e) {
     const out = (e.stdout || '') + (e.stderr || '');
