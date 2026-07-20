@@ -506,6 +506,7 @@
     }
 
     const predicted = computePortalAddress(portalBytecode, PORTAL_ABI, l2AddrHex, rollupAddr, version, minDepositWei, ethers);
+    let portalAddress = predicted;
     log('  Predicted portal address: ' + predicted, 'info');
 
     const provider = ethSigner.provider;
@@ -523,8 +524,8 @@
         const contract = await factory.deploy(rollupAddr, l2AddrHex, BigInt(version), BigInt(minDepositWei));
         log('  Tx sent: ' + contract.deploymentTransaction().hash, 'info');
         await contract.waitForDeployment();
-        const addr = await contract.getAddress();
-        log('  Portal deployed at ' + addr, 'success');
+        portalAddress = await contract.getAddress();
+        log('  Portal deployed at ' + portalAddress, 'success');
       } else {
         log('  Deploying via CREATE2 proxy ' + CREATE2_PROXY + '...', 'info');
         const creation = portalCreationBytecode(portalBytecode, PORTAL_ABI, rollupAddr, l2AddrHex, version, minDepositWei, ethers);
@@ -540,7 +541,7 @@
     }
 
     // Verify portal
-    const portal = new ethers.Contract(predicted, PORTAL_ABI, provider);
+    const portal = new ethers.Contract(portalAddress, PORTAL_ABI, provider);
     try {
       const l2FromL1 = await portal.L2_CONTRACT();
       log('  L2_CONTRACT in portal: ' + l2FromL1, 'info');
@@ -561,7 +562,7 @@
         const portalAddrVal = await aztecNode.getPublicStorageAt('latest', l2Addr, new a.Fr(1n));
         const currentPortal = '0x' + portalAddrVal.toBigInt().toString(16).padStart(40, '0');
         log('  Portal already set on L2: ' + currentPortal, 'info');
-        if (currentPortal.toLowerCase() === predicted.toLowerCase()) {
+        if (currentPortal.toLowerCase() === portalAddress.toLowerCase()) {
           log('  Portal already set correctly! Skipping update_portal().', 'success');
         } else {
           throw new Error('Portal already set to a DIFFERENT address (' + currentPortal + '). ' +
@@ -572,8 +573,8 @@
         log('  Could not pre-check portal: ' + extractErrorMessage(e), 'warn');
       }
     } else {
-      log('  Calling update_portal(' + predicted + ') on L2...', 'info');
-      const portalField = a.Fr.fromHexString(predicted);
+      log('  Calling update_portal(' + portalAddress + ') on L2...', 'info');
+      const portalField = a.Fr.fromHexString(portalAddress);
       const interaction = l2Contract.methods.update_portal(portalField);
 
       try {
@@ -586,7 +587,7 @@
           try {
             const portalAddrVal = await aztecNode.getPublicStorageAt('latest', l2Addr, new a.Fr(1n));
             const currentPortal = '0x' + portalAddrVal.toBigInt().toString(16).padStart(40, '0');
-            if (currentPortal.toLowerCase() === predicted.toLowerCase()) {
+            if (currentPortal.toLowerCase() === portalAddress.toLowerCase()) {
               log('  Portal already set correctly! No action needed.', 'success');
             } else {
               throw new Error('Portal already set to a DIFFERENT address (' + currentPortal + ').');
@@ -623,10 +624,10 @@
       const portalFromL2 = '0x' + portalAddrVal.toBigInt().toString(16).padStart(40, '0');
       if (portalFromL2 === '0x0000000000000000000000000000000000000000') {
         log('  Portal not yet set on L2.', 'warn'); ok = false;
-      } else if (portalFromL2.toLowerCase() === predicted.toLowerCase()) {
+      } else if (portalFromL2.toLowerCase() === portalAddress.toLowerCase()) {
         log('  OK: L2 contract points to correct L1 portal.', 'success');
       } else {
-        log('  MISMATCH! L2 points to ' + portalFromL2 + ' but L1 portal is ' + predicted, 'error'); ok = false;
+        log('  MISMATCH! L2 points to ' + portalFromL2 + ' but L1 portal is ' + portalAddress, 'error'); ok = false;
       }
     } catch (e) { log('  Cannot read L2 portal from node: ' + extractErrorMessage(e), 'warn'); }
 
@@ -636,12 +637,12 @@
       log('  Deployment complete!', 'success');
       log('  Salt:         ' + (config.contractSalt || 1), 'success');
       log('  L2 contract:  ' + l2Addr.toString(), 'success');
-      log('  L1 portal:    ' + predicted, 'success');
+      log('  L1 portal:    ' + portalAddress, 'success');
       log('========================================', 'success');
     } else {
       throw new Error('Cross-check failed.');
     }
 
-    return { l2Addr: l2Addr.toString(), portalAddr: predicted };
+    return { l2Addr: l2Addr.toString(), portalAddr: portalAddress };
   };
 })();
