@@ -6,7 +6,7 @@ Features:
 - **Censorship mechanism**: A censor (set at deploy time) can flag posts as "immoral". Flagged posts are hidden from the default feed and impose a time-lock penalty on the poster's next post. The censor can transfer rights to another address.
 - **Automated censorship bot**: A local-LLM daemon (`censor-daemon/`) watches the billboard, evaluates posts against the on-chain moderation policy, and automatically flags violations.
 - **Moderation policy**: The censor can set a text moderation policy on-chain (up to 1488 bytes), shown in the UI and CLI. The daemon reads it as the source of truth.
-- **Partial formal verification**: Security properties (rate limits, censorship screening, privacy, deposit safety) are formally verified in Lean 4 / Verity — 70 proven theorems, zero `sorry`s. See [fv/](fv/).
+- **Partial formal models**: The Lean 4 / Verity sources contain 40 theorem/lemma declarations with non-`True` conclusions and 24 `True` placeholders, with no `sorry` in the checked-in sources. See the [declaration-level status](fv/notes/SECURITY_PROPERTIES_FORMAL.md).
 
 ## Architecture
 
@@ -253,13 +253,13 @@ aztec/
 │
 ├── fv/                             ← Formal verification (Lean 4 + Verity)
 │   ├── PLAN.md                     ← Verification plan and status
-│   ├── billboard_aztec_lean/       ← Lean model of L2 Noir contract (51 theorems)
+│   ├── billboard_aztec_lean/       ← Lean model of selected L2 behavior (46 theorem/lemma declarations)
 │   │   └── BillboardAztec.lean
-│   ├── billboard_portal_verity/    ← Verity port of L1 Solidity portal (12 theorems)
+│   ├── billboard_portal_verity/    ← Verity port of L1 Solidity portal (12 theorem declarations)
 │   │   ├── BillboardPortal.lean
 │   │   ├── Spec.lean, Invariants.lean
 │   │   └── Proofs/Basic.lean
-│   ├── bridge_model/               ← Lean model of L1↔L2 bridge (7 theorems)
+│   ├── bridge_model/               ← Lean model of L1↔L2 bridge (6 theorem declarations)
 │   │   └── Bridge.lean
 │   └── notes/
 │       └── SECURITY_PROPERTIES_FORMAL.md ← Theorem-by-theorem mapping (P1-P18, I1-I12)
@@ -397,50 +397,43 @@ The shared `wallet-buttons.js` module provides a common wallet UI across all thr
 
 ## Formal verification (partial)
 
-The `fv/` directory contains a partial formal verification of the billboard's security properties using [Verity](https://veritylang.com) (Lean 4 framework for verified smart contracts) and a standalone Lean model of the L2 contract.
+The `fv/` directory contains partial formal models of the billboard using [Verity](https://veritylang.com) (a Lean 4 framework for verified smart contracts) and a standalone Lean model of selected L2 calculations and state projections. There is no refinement proof connecting the standalone model to the current Noir/Solidity implementation.
 
-**Build status: 2125 Lean jobs, zero `sorry`s, 70 proven theorems/lemmas.**
+The repository records a prior 2125-job Lean build. The checked-in sources contain no `sorry`, but the required `fv/verity` dependency is not included, so that build is not reproducible from this checkout alone.
 
 ### Components
 
-| Component | File | Theorems | Axioms | Status |
-|-----------|------|----------|--------|--------|
-| **L2 model (Lean)** | `fv/billboard_aztec_lean/BillboardAztec.lean` | 51 | 5 | Constant-cost screening model: I1–I12, deposit safety, privacy |
-| **L1 portal (Verity)** | `fv/billboard_portal_verity/` | 12 | 1 | Solidity port rewritten as `verity_contract`, guard proofs + conservation |
-| **Bridge model (Lean)** | `fv/bridge_model/Bridge.lean` | 7 | 2 | Inbox/Outbox no-double-consume, content-hash agreement |
+| Component | File | Non-`True` theorems/lemmas | `True` theorem placeholders | Local axioms |
+|-----------|------|---:|---:|---:|
+| **L2 model (Lean)** | `fv/billboard_aztec_lean/BillboardAztec.lean` | 29 | 17 | 5 (4 conclude `True`) |
+| **L1 portal (Verity)** | `fv/billboard_portal_verity/` | 9 | 3 | 0 (uses 1 imported Verity axiom) |
+| **Bridge model (Lean)** | `fv/bridge_model/Bridge.lean` | 2 | 4 | 2 (both conclude `True`) |
 
-### What's proven
+### Current proof scope
 
-**L2 model** (51 theorems, models the Noir contract's constant-cost screening design from [LATEST_CHANGE.md](LATEST_CHANGE.md)):
-- **I1** — Constant-cost screening: each `post()` screens at most 2 posts (zero axioms)
-- **I3** — Censor window guarantee: posts only screened after `censor_window` expires (zero axioms)
-- **I4** — Monotonic advance: `last_screened` never goes backwards (zero axioms)
-- **I5** — Flag penalty: each flag adds exactly `cooldown × (K-1)` (zero axioms)
-- **I6** — Save-up rule bounds burst posting (zero axioms)
-- **I7** — Withdrawal requires full screening (zero axioms)
-- **I10** — Chain link unforgeability (uses `poseidon2_injective` axiom)
-- **Master safety theorem** (`deposit_safety_master`): withdraw ≤ `T_stop + ⌈N/2⌉ × C × (1+(K-1)×2)` — no permanent lockout
-- **Master privacy theorem** (`post_unlinkability_master`): two posts by same user are indistinguishable from two by different users (constructive proof, zero axioms)
-- **Censor governance**: only censor can flag/transfer/set-policy (proven)
+**L2 model** (selected results):
+- **I1** — `screen_posts` returns a flag count of at most 2.
+- **I3** — `screen_one` changes the screened index only when the supplied timestamp passes the supplied threshold.
+- **I5/I6** — arithmetic properties of the modeled flag-penalty and save-up functions.
+- **I7** — implications derived from the modeled `can_withdraw` predicate.
+- **I10 (not sound as modeled)** — the proof uses `poseidon2_injective`, but the modeled hash is the constant function `0`; the axiom conflicts with that definition for distinct two-element inputs. Forgery and secret knowledge are also not modeled.
+- **Privacy (structural only)** — `post_unlinkability_master` constructs same-owner and different-owner model states with the same chosen public projection. It does not model reachable states or cryptographic indistinguishability.
+- **Deposit safety (scaffolding only)** — the declarations currently prove arithmetic inequalities, not a trace from posting to successful withdrawal.
+- **Censor governance** — the declarations conclude `sender ≠ censor → True`, so access control is not yet formally stated.
 
-**L1 portal** (7 Verity proofs + 5 stubs): P2 (no double deposit), P3 (withdraw zeroes balance), P4 (no withdraw without deposit), P14 (u128 overflow), conservation of `totalDeposited`.
+**L1 portal**: the non-`True` propositions cover view behavior, selected deposit/withdraw guards, deposit conservation, and withdrawal clearing under Verity's imported external-call stub assumption. P5 payout binding and P10 interaction ordering remain `True` placeholders.
 
-**Bridge**: no-double-consume for Inbox and Outbox, content-hash agreement axioms (P1/P16).
+**Bridge**: the Inbox and Outbox models prove no-double-consume for an already-consumed index. P1/P5/P16, conservation, and both content-hash agreement declarations conclude `True`; there is no end-to-end bridge soundness proposition yet.
 
-### Axioms (intentional trust boundaries)
+### Axioms and assumption placeholders
 
-8 axioms total, all at cryptographic/platform trust boundaries:
-- `poseidon2_injective` — hash injectivity (cryptographic assumption)
-- `nhk_app_opacity` — link_secret not derivable from public data (cryptographic)
-- `nullifier_unlinkability` — nullifiers don't reveal owner (Aztec platform property)
-- `deposit/withdraw_hash_agreement` — L1 and L2 agree on content hashes (bridge boundary)
-- `externalCallStubBool_true` — Verity test stub for external calls returns `true`
+Seven axioms are declared locally. Only `poseidon2_injective` states a non-`True` proposition, but it conflicts with the model's constant-zero hash definition. The other six (`nhk_app_opacity`, `nullifier_unlinkability`, and four deposit/withdraw hash-agreement declarations) conclude `True`, so they do not encode their named assumptions. The L1 proofs also use Verity's imported `externalCallStubBool_true` axiom.
 
 See [fv/notes/SECURITY_PROPERTIES_FORMAL.md](fv/notes/SECURITY_PROPERTIES_FORMAL.md) for the full theorem-by-theorem mapping, and [fv/PLAN.md](fv/PLAN.md) for the verification plan.
 
 ## TODO
 
-- [ ] **Strengthen end-to-end FV theorems** — The bridge soundness theorems (P1, P5, P16) and several L2 invariants (I2, I8, I9, I11, I12) are currently stated as `True := by trivial`. Strengthen these to full proofs connecting L1 Verity + L2 Lean + bridge model.
+- [ ] **Model and prove the formal-verification placeholders** — Replace the 24 theorem declarations and 6 local axiom declarations whose conclusions reduce to `True` with propositions over explicit transition, bridge, authorization, and observational models. Then add a refinement argument to the current Noir/Solidity implementation before describing the results as end-to-end verification.
 - [ ] **Replace in-app JSON Ethereum wallet with [OpenLV](http://openlv.sh/)** — The current "Load from JSON" ETH wallet option requires users to manually export and load a private key JSON file. Replace this with OpenLV integration for a more secure, user-friendly wallet connection.
 - [ ] **End-to-end browser test of censor app** — The censor web app (`censor.html`) has been built but not yet tested in a browser. The CLI `declare-immoral` and `transfer-censor` actions have been fully tested on mainnet (salt 2028).
 - [ ] **End-to-end browser test of censored post hiding** — The "View censored posts" confirmation dialog and grey styling have been implemented in the user app but not yet tested in a browser against live mainnet data.

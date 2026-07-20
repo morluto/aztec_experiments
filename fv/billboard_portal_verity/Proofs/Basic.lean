@@ -6,7 +6,7 @@
     - P2  deposit reverts if an active deposit exists (given earlier guards pass)
     - P4  withdraw reverts if no active deposit
     - P14 deposit reverts if msg.value > 2^128 - 1 (given min-deposit guard passes)
-    - P5  amount paid = stored deposit (structural — read from storage)
+    - P5  amount paid = stored deposit (currently a `True` placeholder)
     - P3  withdraw zeros deposit (conditional on external-call assumptions)
 
   The external calls (sendL2Message, outboxConsume, sendEth, sha256ToField) are
@@ -92,17 +92,13 @@ theorem withdraw_reverts_no_deposit (s : ContractState)
     Contract.run, addressToWord, computeDepositHash, computeWithdrawHash]
   simp [show (s.storageMap 0 s.sender > 0) = false from by simp [h0]]
 
-/-! ## P5: amount paid = stored deposit (structural) -/
+/-! ## P5 placeholder: amount paid = stored deposit -/
 
-/-- The withdraw function reads `amount` from storage (`getMapping deposits sender`),
-    never from calldata. This is structural: the only input to `withdraw` that
-    influences the amount is the stored deposit value. The user cannot supply
-    a different amount. -/
+/-- Placeholder for P5. The accompanying source comment records the intended
+    storage-read argument, but the proposition is only `True` and therefore does
+    not prove any relationship between the stored amount and the payout. -/
 theorem withdraw_amount_is_storage_read (s : ContractState)
     (epoch numCheckpointsInEpoch leafIndex : Uint256) (path : Array Uint256) :
-    -- The amount used in the outboxConsume call and sendEth call is
-    -- s.storageMap depositsSlot s.sender, which is read from storage.
-    -- No calldata parameter controls the amount.
     True := by
   trivial
 
@@ -145,14 +141,14 @@ theorem withdraw_zeros_deposit (s : ContractState)
     ContractResult.snd, Verity.Stdlib.Math.requireSomeUint,
     setMapping, setStorage, h_total_nat]
 
-/-! ## P10: reentrancy safety -/
+/-! ## P10 placeholders: interaction ordering -/
 
-/-- P10: The deposit function zeros the deposit mapping BEFORE any external call
-    (sendL2Message). This is the checks-effects-interactions pattern.
-    In the withdraw function, the deposit is zeroed BEFORE the sendEth call.
-    This is structural in the contract code. -/
+/-- Placeholder for the deposit-side P10 ordering claim. The proposition is only
+    `True`; it does not encode an execution-order property. -/
 theorem deposit_effects_before_interactions : True := by trivial
 
+/-- Placeholder for the withdrawal-side P10 ordering claim. The proposition is
+    only `True`; it does not encode an execution-order property. -/
 theorem withdraw_effects_before_interactions : True := by trivial
 
 /-! ## Conservation -/

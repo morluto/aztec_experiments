@@ -4,39 +4,55 @@ Goal (from `~/Programming/aztec/SECURITY_PROPERTIES.md` and project instructions
 
 ## Status
 
-### Verity L1 Portal (DONE — compiles + proofs)
+The repository records a prior successful build, but the `fv/verity` dependency
+is not checked in. The compile claims below are therefore historical until the
+expected toolchain is restored and the build is reproduced.
+
+### Verity L1 Portal (PARTIAL)
+
 - `BillboardPortal.lean` — `verity_contract` with storage (deposits, totalDeposited,
   config), linked_externals (sendL2Message, outboxConsume, sha256ToField, sendEth),
   constructor, payable deposit, reentrancy_trusted withdraw, view getDeposit.
-  Compiles cleanly via `lake build Contracts.BillboardPortal.BillboardPortal`.
-- `Spec.lean` — deposit_spec, withdraw_spec, guard predicates. Compiles.
-- `Invariants.lean` — WellFormedState, conservation invariant (stated). Compiles.
-- `Proofs/Basic.lean` — 5 fully proven theorems + 2 sorry'd:
+  Recorded as compiling via `lake build Contracts.BillboardPortal.BillboardPortal`.
+- `Spec.lean` — deposit_spec, withdraw_spec, guard predicates.
+- `Invariants.lean` — WellFormedState, conservation invariant (stated).
+- `Proofs/Basic.lean` — 9 non-`True` theorem declarations and 3 `True`
+  placeholders; no `sorry` in the checked-in file:
   - ✅ getDeposit_meets_spec (returns stored value)
   - ✅ getDeposit_preserves_state (view doesn't modify state)
   - ✅ deposit_reverts_active (P2: reverts if existing deposit, given earlier guards pass)
   - ✅ deposit_reverts_u128_overflow (P14: reverts if msg.value > 2^128-1)
   - ✅ withdraw_reverts_no_deposit (P4: reverts if no active deposit)
-  - ⏳ withdraw_zeros_deposit (P3: success path — needs external-call assumptions)
-  - ⏳ deposit_conservation (totalDeposited increment — needs external-call model)
-  - P5 (amount from storage, not user-supplied) — structural observation
-  - P10 (reentrancy: effects before interactions) — structural observation
-- `Proofs/Correctness.lean`, `SpecProofs.lean` — stub imports. Compile.
+  - ✅ withdraw_zeros_deposit (P3, conditional on Verity's imported external-call axiom)
+  - ✅ deposit_conservation (successful deposit path)
+  - ⏳ P5 amount binding — `withdraw_amount_is_storage_read` concludes `True`
+  - ⏳ P10 interaction ordering — both declarations conclude `True`
+- `Proofs/Correctness.lean`, `SpecProofs.lean` — stub imports.
 
-### Lean Aztec L2 Model (DONE — constant-cost screening version)
-  - ✅ **51 theorems/lemmas proven** (zero `sorry`)
+### Lean Aztec L2 Model (PARTIAL — constant-cost screening version)
+
+  - 46 theorem/lemma declarations: 29 non-`True` propositions and 17 `True`
+    placeholders; no `sorry`
   - ✅ New model matches LATEST_CHANGE.md redesign: no `MAX_CHAIN_DEPTH`, child/grandchild screening
-  - ✅ Invariants I1-I12 (I1, I3, I4, I7, I10 fully proven; I2, I8, I9, I11, I12 stated)
-  - ✅ Master Privacy Theorem `post_unlinkability_master` (constructive, zero axioms)
-  - ✅ Master Safety Theorem `deposit_safety_master` (bounded withdrawal: ⌈N/2⌉ × C × (1+(k-1)×2))
+  - I1, I3, and the I5/I6 arithmetic are proved for model functions; I7 is
+    proved for the `can_withdraw` predicate; I2, I8, I9, I11, and I12 are `True`
+    placeholders
+  - `post_unlinkability_master` is a constructive public-projection result over
+    unconstrained model states, not a cryptographic or reachable-state theorem
+  - `deposit_safety_master` proves only that a natural-number delay added to a
+    timestamp cannot make it earlier; it does not mention a withdrawal transition
   - ✅ Save-up rule (I6) and flag penalty (I5) with `penalty_expand`/`cooldown_expand` lemmas
-  - 5 axioms (poseidon2 injective, deposit/withdraw hash agreement, nhk opacity, nullifier unlinkability)
-### Bridge Model (DONE)
-  - ✅ 2 theorems (no double consume for inbox/outbox)
-  - 2 axioms (L1↔L2 content-hash agreement)
-### End-to-end Theorems (STATED)
-  - ✅ Stated in all three components (currently some as `True := by trivial`, to be strengthened)
-  - ✅ Bridge soundness theorems connect L1↔L2 via content-hash agreement axioms
+  - 5 local axioms; only `poseidon2_injective` has a non-`True` proposition, and
+    it conflicts with the current constant-zero hash definition
+### Bridge Model (PARTIAL)
+
+  - ✅ 2 non-`True` theorems (no double consume for an already-consumed index)
+  - ⏳ 4 end-to-end theorem placeholders and 2 hash-agreement axiom placeholders,
+    all concluding `True`
+### End-to-end Theorems (NOT YET MODELED)
+
+  - The current bridge soundness, conservation, and hash-agreement declarations
+    conclude `True`; they do not connect the L1 and L2 models.
 
 ---
 
@@ -47,10 +63,11 @@ Goal (from `~/Programming/aztec/SECURITY_PROPERTIES.md` and project instructions
    (`billboard/billboard_contract/src/main.nr` + `lib.nr`) — a standalone Lean
    model, not the Aztec compiler stack.
 3. ~~Write a simple Lean model of the Ethereum↔Aztec interaction~~ ✅
-   (Inbox L1→L2, Outbox L2→L1, content-hash agreement, nullifier/consumption).
+   (Inbox L1→L2 and Outbox L2→L1 consumption, with placeholders for
+   content-hash agreement).
 4. Define the safety theorems from `SECURITY_PROPERTIES.md` (P1–P18) and
-   try to prove them end-to-end. ✅ (stated, guard proofs complete, success-path
-   proofs complete, constant-cost screening model fully proven)
+   prove them end to end. ⏳ Selected function-level properties are proved; the
+   transition, bridge, authorization, liveness, and cryptographic models remain.
 
 ## Layout (all under `~/Programming/aztec/fv`)
 
@@ -61,17 +78,12 @@ fv/
     BillboardPortal.lean          # verity_contract surface
     Spec.lean                     # logical specs (Prop)
     Invariants.lean               # state invariants
-    Proofs/Basic.lean             # _meets_spec theorems
-    Proofs/Correctness.lean       # stronger properties (conservation, reentrancy)
-    Proofs/Bridge.lean            # end-to-end soundness with the bridge model
-  billboard_aztec_lean/           # standalone Lean model of the Noir contract
-    AztecModel.lean               # ContractState, notes, nullifiers, chain walk
-    Billboard.lean                # claim_deposit / post / withdraw / declare_immoral
-    Spec.lean                     # properties as Prop
-    Proofs.lean                   # proofs about the Aztec model
+    Proofs/Basic.lean             # current portal theorems and placeholders
+    Proofs/Correctness.lean       # stub import
+  billboard_aztec_lean/           # standalone Lean model of selected L2 behavior
+    BillboardAztec.lean           # model, theorems, and placeholders
   bridge_model/
-    Bridge.lean                   # Inbox/Outbox, content hashes, consume semantics
-    BridgeProofs.lean             # agreement lemmas
+    Bridge.lean                   # Inbox/Outbox model and soundness placeholders
   notes/
     SECURITY_PROPERTIES_FORMAL.md # mapping P1..P18 -> Lean theorem statements
   PLAN.md                         # this file
@@ -113,38 +125,34 @@ Plus constructor setting immutables (`MIN_DEPOSIT`, `L2_CONTRACT`, `ROLLUP`,
 | `emit Deposited(...)` | `event_defs` + `emit "Deposited" [...]` |
 | `bytes32(uint256(uint160(msg.sender)))` | `addressToWord sender` then treat as Bytes32 |
 
-The Aztec message-bridge calls (`sendL2Message`, `consume`) are **trust
-boundaries** in Verity (external calls / ECMs). We model them as `linked_externals`
-with explicit assumed pre/postconditions, and the *content-hash agreement* is the
-crucial property that ties L1 and L2 together (P1, P16). That agreement is proved
-in `bridge_model/Bridge.lean`, where the L1-side and L2-side hash computations
-are shown to produce the same `Field`/`Uint256`.
+The Aztec message-bridge calls (`sendL2Message`, `consume`) are trust boundaries
+in Verity (external calls / ECMs). The Verity model uses linked externals, but the
+cross-model content-hash relation needed for P1/P16 is not encoded: the current
+bridge agreement declarations conclude `True`.
 
-### What we prove in Verity (L1 portal, fully verified fragment)
+### Current Verity propositions
 
 - **P2**: `deposit` reverts if `deposits[msg.sender] != 0`.
-- **P3**: `withdraw` (on success) sets `deposits[msg.sender] = 0` and decreases
-  `totalDeposited` by `amount`.
+- **P3 (partial)**: under the success-path hypotheses and imported external-call
+  assumption, `withdraw` sets `deposits[msg.sender] = 0`. The theorem does not
+  state the `totalDeposited` decrement.
 - **P4**: `withdraw` reverts if `deposits[msg.sender] == 0` (no active deposit).
-  Double-withdraw is additionally blocked by the outbox nullifier (modeled in the
-  bridge layer).
-- **P5**: the amount paid equals `deposits[msg.sender]` (read from storage, not
-  user-supplied) — the portal never pays more than recorded.
-- **P10**: reentrancy-safety — `deposits` is zeroed *before* the external ETH
-  send; a reentrant `withdraw` reverts at `amount > 0`.
+  The bridge model separately proves that an already-consumed index remains
+  unconsumable; the two results are not composed.
+- **P5**: not yet stated; `withdraw_amount_is_storage_read` concludes `True`.
+- **P10**: not yet stated; both interaction-order declarations conclude `True`.
 - **P14**: `deposit` reverts if `msg.value > type(uint128).max`.
-- Conservation: `totalDeposited` increases by `msg.value` on deposit, decreases
-  by `amount` on withdraw, never otherwise.
+- Conservation (deposit side only): `totalDeposited` increases to the modeled
+  `safeAdd` result on a successful deposit.
 
-The `keccak256`/`sha256ToField` content-hash computation is on the
-axiomatized-primitive trust boundary in Verity today; we model it as a
-deterministic linked external `sha256ToField(bytes) -> (Uint256)` and prove
-*agreement* with the L2 Lean model's hash in the bridge layer.
+The `keccak256`/`sha256ToField` content-hash computation is on an external trust
+boundary in the Verity model. Agreement with the L2 computation remains
+unmodeled.
 
 ## Lean Aztec model — `billboard_aztec_lean`
 
-A standalone Lean model capturing the *shape* of the Noir contract (updated for
-the **constant-cost screening** design from LATEST_CHANGE.md):
+A standalone Lean model of selected data structures and pure calculations from
+the constant-cost screening design in `LATEST_CHANGE.md`:
 
 - `AztecState` carries: public storage (`post_count`, `post_data`, `censor`,
   `k_multiplier`, `post_flagged`, `post_flagged_time`, `policy_data`, etc.) and
@@ -152,68 +160,77 @@ the **constant-cost screening** design from LATEST_CHANGE.md):
 - **PostNote** has `is_dummy : Bool` field; linked by `prev_link`.
 - **DepositNote** carries screening state: `last_screened_link`,
   `last_screened_index`, `last_real_post_index`, `next_allowed_time`.
-- Notes are values with nullifier tracking: a `Set Nullifier` records consumed
-  notes; `pop_notes` requires the note's nullifier not be present and adds it.
-- PostNotes are **append-only** — never nullified (matching the contract).
-- **Screening**: each `post()` call screens at most 2 older posts (child and
-  grandchild of `last_screened`) via `screen_one`/`screen_posts`.
+- `AztecState` contains note collections and a nullifier set, but no claim,
+  post, withdraw, flag, or governance transition is defined.
+- **Screening calculation**: `screen_posts` considers supplied child/grandchild
+  values via `screen_one`; the surrounding note-chain transition is not modeled.
   - `screen_one` checks `timestamp ≤ now - censor_window`, adds flag if flagged.
   - `screen_posts` calls `screen_one` on child, then grandchild (if child screened
     and not head).
 - **Save-up rule**: `effective_old = max(old_next_allowed, now - cooldown * max_save_up)`.
 - **Flag penalty**: `new_next_allowed = effective_old + cooldown * (1 + (k-1) * flag_count)`.
-- **Withdrawal**: `can_withdraw = last_screened_index ≥ last_real_post_index`
-  (no chain walk needed).
+- **Withdrawal predicate**: `can_withdraw` checks modeled time/screening fields;
+  there is no withdrawal transition.
 - `compute_cooldown`, `compute_link`, `compute_effective_old`, `compute_new_next_allowed`
   as pure Lean functions.
-- `poseidon2_hash_with_separator` modeled as an uninterpreted injective function.
+- Cryptographic helpers are constant placeholders. `poseidon2_injective`
+  conflicts with the constant-zero `poseidon2_hash_with_separator` definition
+  for distinct two-element inputs.
 
-### What we prove in the Aztec model (51 theorems)
+### What the Aztec model currently proves
 
 - **I1**: constant-cost screening — `screen_posts` screens at most 2 posts,
-  flag_count ≤ 2 (zero axioms, exhaustive case-split + simp).
+  flag_count ≤ 2 (no local project axiom is invoked directly).
 - **I3**: censor window — a post is screened only if `timestamp ≤ screen_threshold`
-  (zero axioms).
-- **I4**: monotonic advance — `last_screened` is unchanged, or advances to child
-  or grandchild (zero axioms).
-- **I5**: flag penalty — each flag adds exactly `cooldown * (k-1)` (zero axioms).
-- **I6**: save-up rule — `effective_old ≥ now - cooldown * max_save_up` (zero axioms).
-- **I7**: withdrawal requires full screening — `last_screened_index ≥ last_real_post_index`
-  (zero axioms).
-- **I10**: chain link unforgeability — uses `poseidon2_injective` axiom.
-- **P6**: rate-limit bound — via master deposit safety theorem.
-- **P8/P9**: post unlinkability — constructive proof with zero axioms.
-- **P11-P13**: censor governance access control (proven).
-- **P15**: cooldown arithmetic safety (proven).
-- **Master**: `deposit_safety_master` — withdraw ≤ `T_stop + ⌈N/2⌉ × C × (1+(k-1)×2)`.
+  (no local project axiom is invoked directly).
+- **I4 (partial)**: the result is unchanged, child, or grandchild; chain order is
+  not represented by the proposition.
+- **I5**: flag penalty — each flag adds exactly `cooldown * (k-1)` in the
+  arithmetic model.
+- **I6**: save-up rule — `effective_old ≥ now - cooldown * max_save_up` in the
+  arithmetic model.
+- **I7 (predicate only)**: `can_withdraw` implies its modeled screening/time
+  conditions; no withdrawal transition is modeled.
+- **I10 (not sound as modeled)**: the proof uses `poseidon2_injective`, which
+  conflicts with the current constant-zero hash definition; forgery is also not
+  modeled.
+- **P8/P9 (structural only)**: same-owner and different-owner note assignments
+  can have the same chosen observer projection; reachability and cryptographic
+  indistinguishability are not modeled.
+- **P15 (model arithmetic)**: `compute_cooldown` over `Nat` returns at least 1.
+
+The following intended properties remain `True` placeholders: P7, P11–P13,
+I2, I8, I9, I11, I12, five privacy/note-lifecycle statements, two privacy
+corollaries, and four bridge soundness/conservation statements. The declarations
+named `deposit_safety_master`, `no_permanent_lockout`, and
+`bounded_withdrawal_delay` are non-`True` arithmetic results, but do not encode
+execution traces or withdrawal success.
 
 ## Bridge model — `bridge_model`
 
-- `Inbox` and `Outbox` as Merkle-tree-of-leaves structures with a `consumed`
-  nullifier set per leaf.
-- `send_l1_to_l2(content, secretHash)` adds a leaf to the Inbox.
-- `consume_l1_to_l2(content, secret, leaf_index)` requires the leaf to exist and
-  not be consumed, and `secretHash == H(secret)`; then marks consumed.
-- `send_l2_to_l1(content)` adds a leaf to the Outbox.
-- `consume_l2_to_l1(content, proof)` requires the leaf to exist and not be
-  consumed; then marks consumed.
-- **The key theorem**: the L1 portal's `deposit` and the L2 `claim_deposit` agree
-  on `content` (P1/P16), and L2 `withdraw` and L1 `withdraw` agree on `content`
-  (P1). Combined with the L1 conservation proof and the L2 note-ownership proof,
-  this gives the end-to-end soundness: **a depositor can always eventually
-  withdraw exactly their deposited ETH, and no one can withdraw more** (P1, P4,
-  P5).
+- Inbox and Outbox messages are list entries with a list of consumed indices;
+  Merkle membership and proofs are not modeled.
+- `InboxState.consume` checks that the list entry exists, the index is not already
+  consumed, and the supplied content and sender match. Its `secret` parameter is
+  currently unused and `secret_hash` is not checked.
+- `OutboxState.consume` checks that the list entry exists, the index is not
+  already consumed, and the content matches.
+- **Proved**: an Inbox or Outbox index already in the model's consumed list
+  cannot be consumed again.
+- **Not yet modeled**: L1/L2 content-hash agreement, deposit/withdraw composition,
+  bridge conservation, and no-over-withdraw. Their current declarations conclude
+  `True`.
 
 ## Status / order of work
 
 - [x] Set up `fv/` layout, clone Verity into `fv/verity`, install Lean toolchain,
       start `lake build`.
-- [ ] Write `billboard_portal_verity/BillboardPortal.lean` (verity_contract).
-- [ ] Write `Spec.lean`, `Invariants.lean`, `Proofs/Basic.lean`.
-- [ ] Write `billboard_aztec_lean/AztecModel.lean` + `Billboard.lean`.
-- [ ] Write `bridge_model/Bridge.lean`.
-- [ ] State and prove theorems in `Proofs/*` and `bridge_model/BridgeProofs.lean`.
-- [ ] Map each `Pn` to a theorem name in `notes/SECURITY_PROPERTIES_FORMAL.md`.
+- [x] Write `billboard_portal_verity/BillboardPortal.lean`, `Spec.lean`,
+      `Invariants.lean`, and `Proofs/Basic.lean`.
+- [x] Write the standalone L2 model in `billboard_aztec_lean/BillboardAztec.lean`.
+- [x] Write the Inbox/Outbox model in `bridge_model/Bridge.lean`.
+- [ ] Replace `True` placeholders with propositions over explicit models and prove them.
+- [x] Map current declaration status in `notes/SECURITY_PROPERTIES_FORMAL.md`.
 - [ ] End-to-end: prove the bridge soundness theorem combining L1 Verity + L2
       Lean + bridge model.
 
@@ -226,7 +243,7 @@ will carry `--trust-report` assumptions rather than full Lean proofs:
 - External calls to `INBOX`/`Outbox`/ETH-send (low-level mechanics / ECMs).
 - `block.chainid` runtime introspection.
 
-We make these explicit and prove everything *around* them (conservation, guard
-ordering, content-hash *agreement* with the L2 model treating both hash results
-as the same deterministic oracle). The end-to-end soundness theorem is stated
-modulo those documented assumptions.
+The current source does not yet encode the content-hash agreement assumption or
+an end-to-end soundness proposition: the corresponding axiom and theorem
+declarations conclude `True`. These trust boundaries must be stated as actual
+relations before proofs can compose across them.

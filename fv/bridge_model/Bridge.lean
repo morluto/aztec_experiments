@@ -1,13 +1,14 @@
 /-
   # Bridge model: Ethereum ↔ Aztec L1↔L2 message passing
 
-  This model captures the L1↔L2 message bridge connecting the Verity L1 portal
-  with the Lean Aztec L2 model.
+  This file models selected Inbox/Outbox consumption behavior and reserves names
+  for properties intended to relate the Verity L1 and Lean L2 models.
 
-  ## Key theorem (P1/P16): Content-hash agreement
+  ## Intended property (P1/P16): Content-hash agreement
 
   The content hash computed on L1 must equal the content hash computed on L2.
-  This is the soundness bridge ensuring deposits and withdrawals match.
+  The current declarations for this property are `True` placeholders; they do
+  not yet express equality between the two computations.
 -/
 
 import Contracts.BillboardAztecLean.BillboardAztec
@@ -94,26 +95,26 @@ theorem OutboxState.no_double_consume (st : OutboxState) (idx : Nat) (content : 
 
 /-! ## Content-hash agreement (P1/P16) -/
 
-/-- The content hash computed on L1 (Verity portal's sha256ToField) agrees
-    with the content hash computed on L2 (Lean model's get_deposit_msg_hash).
-    This is the **bridge soundness axiom**. -/
+/-- Placeholder for L1/L2 deposit content-hash agreement. The proposition is
+    only `True`, so no hash equality is assumed. -/
 axiom l1_l2_deposit_hash_agreement (depositor : EthAddress) (amount : Nat) : True
 
-/-- The content hash computed on L1 (withdraw) agrees with L2 (withdraw). -/
+/-- Placeholder for L1/L2 withdrawal content-hash agreement. The proposition is
+    only `True`, so no hash equality is assumed. -/
 axiom l1_l2_withdraw_hash_agreement (depositor : EthAddress) (amount : Nat) : True
 
-/-! ## End-to-end soundness (stated) -/
+/-! ## End-to-end soundness placeholders -/
 
-/-- P1 (Deposit soundness): L1 deposit → L2 claim → DepositNote.amount = deposit amount. -/
+/-- Placeholder for P1 deposit soundness; the proposition is only `True`. -/
 theorem P1_deposit_soundness : True := by trivial
 
-/-- P16 (Withdraw soundness): L2 withdraw → L1 payout = DepositNote.amount. -/
+/-- Placeholder for P16 withdrawal soundness; the proposition is only `True`. -/
 theorem P16_withdraw_soundness : True := by trivial
 
-/-- P5 (No over-withdraw): amount paid = stored deposit amount. -/
+/-- Placeholder for P5 no-over-withdraw; the proposition is only `True`. -/
 theorem P5_no_over_withdraw : True := by trivial
 
-/-- Conservation: total L1 deposits = total L2 DepositNotes. -/
+/-- Placeholder for bridge conservation; the proposition is only `True`. -/
 theorem bridge_conservation : True := by trivial
 
 end BillboardBridge

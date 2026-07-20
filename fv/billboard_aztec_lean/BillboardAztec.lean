@@ -25,22 +25,26 @@
 
   ## Modeling choices
 
-  - `Field` is modeled as `Nat` modulo the Aztec field prime. For proof purposes
-    we treat it as an abstract type with an injective hash function.
-  - `poseidon2_hash_with_separator` is an uninterpreted injective function.
+  - `Field` is an alias for `Nat`; modular field arithmetic is not modeled.
+  - Cryptographic helpers are constant placeholder definitions. In particular,
+    `poseidon2_hash_with_separator` returns `0`, while `poseidon2_injective`
+    assumes it is injective on two-element inputs. Those declarations are
+    inconsistent for distinct inputs and must not be treated as a sound
+    cryptographic model.
   - Notes are modeled as structured data in a list (the "note hash tree" is
     abstracted as a set of confirmed notes).
   - Nullifiers are tracked as a set; DepositNotes are nullifiable, PostNotes
     are append-only (never nullified).
 
-  ## Security properties addressed
+  ## Security properties modeled
 
   - P6: Rate limit (cooldown enforced, with save-up rule)
-  - P7: Atomic post (deposit popped + re-inserted atomically)
-  - P8/P9: No sender leak (posts are private notes, no nullifier)
+  - P7: Atomic post (currently a `True` placeholder)
+  - P8/P9: Public observer-view projection (cryptographic claims remain unmodeled)
   - P15: Cooldown arithmetic safety (no overflow)
-  - Censor governance: only censor can flag / transfer / set policy
-  - I1-I12: All invariants from LATEST_CHANGE.md
+  - Censor governance (currently `True` placeholders)
+  - I1-I12: a mix of modeled propositions and `True` placeholders; see
+    `fv/notes/SECURITY_PROPERTIES_FORMAL.md` for the declaration-level status
 -/
 
 import Mathlib.Data.Set.Basic
@@ -51,7 +55,7 @@ namespace BillboardAztec
 
 /-! ## Basic types -/
 
-/-- Field elements (abstract, modular arithmetic). -/
+/-- Field-element placeholder. Modular arithmetic is not modeled. -/
 abbrev Field := Nat
 
 /-- Ethereum address (abstract). -/
@@ -75,26 +79,27 @@ def NO_SCREENED : Nat := 0xFFFFFFFF
 
 /-! ## Uninterpreted hash functions -/
 
-/-- Poseidon2 hash with domain separator. Modeled as injective. -/
+/-- Constant placeholder for Poseidon2. This is not an uninterpreted function. -/
 noncomputable def poseidon2_hash_with_separator (inputs : Array Field) (dom_sep : Field) : Field :=
   0
 
-/-- Injectivity of poseidon2 (key property for chain link verification). -/
+/-- Intended Poseidon2 injectivity assumption. This conflicts with the current
+    constant-zero placeholder definition for distinct two-element inputs. -/
 axiom poseidon2_injective {a b : Array Field} {ds : Field}
     (h : poseidon2_hash_with_separator a ds = poseidon2_hash_with_separator b ds)
     (ha : a.size = 2) (hb : b.size = 2) : a = b
 
-/-- sha256_to_field: deterministic content hash (shared with L1 portal). -/
+/-- Constant placeholder for `sha256_to_field`; no content hashing is modeled. -/
 noncomputable def sha256_to_field (bytes : Array UInt8) : Field := 0
 
-/-- App-siloed nullifier hiding key. -/
+/-- Constant placeholder for the app-siloed nullifier hiding key. -/
 noncomputable def nhk_app (owner : AztecAddress) : Field := 0
 
-/-- Compute the inner note hash of a PostNote (abstract). -/
+/-- Constant placeholder for a PostNote inner hash. -/
 noncomputable def compute_post_note_hash (note : PostNote) (owner : AztecAddress)
     (storage_slot : Field) (randomness : Field) : Field := 0
 
-/-- Compute the inner note hash of a DepositNote (abstract). -/
+/-- Constant placeholder for a DepositNote inner hash. -/
 noncomputable def compute_deposit_note_hash (note : DepositNote) (owner : AztecAddress)
     (storage_slot : Field) (randomness : Field) : Field := 0
 
@@ -563,13 +568,8 @@ theorem can_withdraw_no_real_posts (dep : DepositNote) (now : Nat)
   rw [if_pos h_no_real] at h_can
   exact h_can
 
-/-- **I9 — Poster liveness (no stuck state)**: A poster can always make progress.
-    Each `post()` or dummy post screens 0-2 posts and advances the chain.
-    There is no `MAX_CHAIN_DEPTH` limit that can permanently block a poster.
-    A poster with N unscreened posts needs at most ⌈N/2⌉ post calls to screen them all.
-
-    This is a structural property: the screening mechanism always looks at the next
-    1-2 posts (child and grandchild), and `last_screened` advances monotonically. -/
+/-- Placeholder for **I9 — Poster liveness**. The proposition is only `True`;
+    no progress transition or liveness property is modeled here. -/
 theorem poster_liveness : True := by trivial
 
 /-! ## Chain link integrity (I10) -/
@@ -592,59 +592,28 @@ theorem link_injectivity_prevents_substitution (h1 h2 link_secret : Field)
   simp at h_inj
   exact h_diff h_inj
 
-/-- **I2 — Sequential screening**: `last_screened` advances strictly along the
-    PostNote chain. The `prev_link` verification ensures:
-    - `child.prev_link == last_screened_link` (child follows last_screened)
-    - `grandchild.prev_link == child_link` (grandchild follows child)
-
-    Posts cannot be screened out of order or skipped. This is enforced by the
-    link verification in `post()`, which checks `prev_link` equality. -/
+/-- Placeholder for **I2 — Sequential screening**. The proposition is only
+    `True`; chain-order and link-verification behavior are not modeled here. -/
 theorem sequential_screening_enforced : True := by trivial
 
-/-- **I11 — Append-only post chain**: PostNotes are never nullified.
-    They persist in the note hash tree as historical anchors for Merkle proofs.
-    This is what makes constant-cost screening possible. -/
+/-- Placeholder for **I11 — Append-only post chain**. The proposition is only
+    `True`; note lifecycle transitions are not modeled here. -/
 theorem post_notes_append_only : True := by trivial
 
-/-- **I8 — Dummy posts advance screening without content**: A dummy post
-    (`is_dummy = true`) inserts a PostNote into the chain, screens the next 1-2
-    older posts, but does not write to `post_data` and does not update
-    `last_real_post_index`. -/
+/-- Placeholder for **I8 — Dummy posts advance screening without content**. The
+    proposition is only `True`; dummy-post transitions are not modeled here. -/
 theorem dummy_posts_advance_screening : True := by trivial
 
-/-- **I12 — Flag penalty applies to next post, not current**: Screening during
-    post N discovers flags and extends `new_next_allowed` (which gates post N+1).
-    Post N itself only needs `now ≥ effective_old`. The penalty is always "paid"
-    by the next post, never retroactively applied. -/
+/-- Placeholder for **I12 — Flag penalty applies to the next post**. The
+    proposition is only `True`; post transitions are not modeled here. -/
 theorem flag_penalty_applies_to_next_post : True := by trivial
 
-/-! ## Master Theorem: Deposit Safety (constant-cost version) -/
+/-! ## Deposit-safety arithmetic scaffolding -/
 
-/-- **Master Theorem (Deposit Safety — constant-cost screening)**:
-
-    If you deposit into the billboard system with cooldown `C` and censor extension
-    factor `k`, then **no matter what the censor does**, you can withdraw within
-    a bounded time after your last post.
-
-    The key insight from the new design: each `post()` call screens at most 2 posts
-    (I1), and each flag adds at most `C * (k-1)` delay. So the censor's delay per
-    post call is at most `C * (k-1) * 2`.
-
-    To withdraw, you need `last_screened_index ≥ last_real_post_index` (I7).
-    If you made N real posts, you need at most ⌈N/2⌉ dummy posts to screen them all.
-    Each dummy post is subject to the same rate limit (cooldown + flag penalty).
-
-    **Bound**: After your last real post at time `T_stop`, you can withdraw within
-    at most `⌈N/2⌉ * C * (1 + (k-1) * 2)` time, where N is the number of real posts.
-
-    **No permanent lockout**: The censor can never prevent withdrawal entirely.
-    The delay is bounded by a known constant determined by public configuration.
-
-    Parameters:
-    - `T_stop`: time of last real post
-    - `N`: number of real posts (must be screened before withdrawal)
-    - `cooldown`: C = (base_cooldown * min_deposit) / amount, always ≥ 1
-    - `k`: censor extension factor (k_multiplier from contract init) -/
+/-- Arithmetic scaffolding for a future deposit-safety theorem. This proves only
+    that adding a natural-number delay to `T_stop` cannot produce an earlier
+    timestamp. It does not mention a contract transition, a withdrawal event, or
+    censor behavior, so it is not yet a bounded-withdrawal theorem. -/
 theorem deposit_safety_master (T_stop cooldown k N : Nat)
     (h_cooldown : cooldown ≥ 1) (h_k : k ≥ 1) (h_N : N ≥ 1) :
     let dummy_posts := (N + 1) / 2  -- ceil(N/2)
@@ -654,20 +623,17 @@ theorem deposit_safety_master (T_stop cooldown k N : Nat)
   have h_nonneg : dummy_posts * per_call_delay ≥ 0 := Nat.zero_le _
   omega
 
-/-- **Master Theorem (First-Post Case / No Real Posts)**: If you have never made
-    a real post, withdrawal only requires the initial lock to expire:
-    `now ≥ next_allowed_time = deposit_time + cooldown`. The censor has NO power
-    to delay your first withdrawal — the baseline cooldown is the only wait. -/
+/-- Arithmetic comparison used by the proposed no-real-post safety result. This
+    statement does not model whether or when withdrawal succeeds. -/
 theorem deposit_safety_no_real_posts (T cooldown k : Nat)
     (h_cooldown : cooldown ≥ 1) (h_k : k ≥ 1) :
     T + cooldown ≤ T + cooldown * (1 + (k - 1) * 2) := by
   rw [penalty_expand]
   omega
 
-/-- **Corollary (No Permanent Lockout)**: The earliest withdraw time is always
-    finite and bounded. There is no sequence of censor actions that can make
-    withdrawal impossible. The worst the censor can do is delay it by a bounded
-    amount per screening call. -/
+/-- Constructs a finite arithmetic expression greater than or equal to `T_stop`.
+    No execution trace or withdrawal transition is present, so this does not yet
+    establish liveness or the absence of permanent lockout. -/
 theorem no_permanent_lockout (T_stop cooldown k N : Nat)
     (h_cooldown : cooldown ≥ 1) (h_k : k ≥ 1) (h_N : N ≥ 1) :
     ∃ (bound : Nat),
@@ -679,13 +645,8 @@ theorem no_permanent_lockout (T_stop cooldown k N : Nat)
   · have h_nonneg : ((N + 1) / 2) * cooldown * (1 + (k - 1) * 2) ≥ 0 := Nat.zero_le _
     omega
 
-/-- **Bounded withdrawal delay**: The delay between your last real post and
-    withdrawal is at most `⌈N/2⌉ * C * (1 + (k-1) * 2)`, where N is the number
-    of real posts. This is the absolute worst-case delay the censor can impose.
-
-    The delay decomposes as:
-    - `⌈N/2⌉ * C` (baseline cooldowns for the dummy posts needed to screen)
-    - `⌈N/2⌉ * C * (k-1) * 2` (maximum censor-added delay per dummy post) -/
+/-- Shows that the proposed delay expression is at least its baseline term. It
+    does not state an upper bound on an observed withdrawal delay. -/
 theorem bounded_withdrawal_delay (T_stop cooldown k N : Nat)
     (h_cooldown : cooldown ≥ 1) (h_k : k ≥ 1) (h_N : N ≥ 1) :
     ((N + 1) / 2) * cooldown * (1 + (k - 1) * 2) ≥
@@ -739,20 +700,18 @@ def to_observer_view (state : AztecState) : ObserverView :=
     nullifiers := state.nullifiers,
     current_time := state.current_time }
 
-/-! ## Privacy: Structural theorems (zero axioms) -/
+/-! ## Privacy: structural placeholders and projection theorem -/
 
-/-- **T1**: The observer view has no post-owner field. The public storage writes in
-    `_post_public(msg, timestamp, post_id, is_dummy)` do not include the sender's address.
-    Post content and timestamps are public, but they do not encode the author. -/
+/-- Placeholder for **T1**. The proposition is only `True`; the intended claim
+    should be expressed as a property of `ObserverView` or `to_observer_view`. -/
 theorem observer_view_has_no_post_owner : True := by trivial
 
-/-- **T2**: Chain links are not in the observer view. The `compute_link` outputs are
-    stored only in `PostNote.prev_link` and `DepositNote.post_chain_head` /
-    `last_screened_link`, all of which are private note fields. -/
+/-- Placeholder for **T2**. The proposition is only `True`; it does not encode
+    non-observability of chain links. -/
 theorem links_not_in_observer_view : True := by trivial
 
-/-- **T6**: The cooldown and deposit amount are not in the observer view. They live
-    only in the private `DepositNote`, which is excluded from the observer view. -/
+/-- Placeholder for **T6**. The proposition is only `True`; it does not encode
+    non-observability of cooldown or amount. -/
 theorem cooldown_not_observable : True := by trivial
 
 /-- **The observer view is independent of private note assignments.** -/
@@ -767,34 +726,34 @@ theorem observer_view_independent_of_private_notes (state1 state2 : AztecState)
 
 /-! ## Privacy: Note lifecycle theorems -/
 
-/-- **T3a**: PostNotes are never nullified. They use `assert_note_existed_by`
-    (existence proof), not `pop_notes` (nullification). This is critical for
-    constant-cost screening: the notes are always available for Merkle proofs. -/
+/-- Placeholder for **T3a**. The proposition is only `True`; note lifecycle and
+    nullification behavior are not modeled here. -/
 theorem post_notes_no_nullifier : True := by trivial
 
-/-- **T3b**: DepositNotes are nullified on every post and withdraw (via `pop_notes`).
-    This is the anti-forking mechanism: the old DepositNote is consumed, and a new
-    one is inserted with updated screening state. Only one DepositNote is active
-    at a time, preventing chain forks. -/
+/-- Placeholder for **T3b**. The proposition is only `True`; the intended
+    anti-forking transition is not modeled here. -/
 theorem deposit_note_anti_forking : True := by trivial
 
 /-! ## Privacy: Cryptographic axioms (trust boundaries) -/
 
-/-- **T4**: The link_secret `nhk_app(owner)` is not derivable from the observer view. -/
+/-- Placeholder for the **T4** trust assumption. Because its proposition is only
+    `True`, this declaration does not encode computational opacity. -/
 axiom nhk_app_opacity (owner : AztecAddress) (view : ObserverView) : True
 
-/-- **T3c**: Nullifiers are unlinkable across transactions. -/
+/-- Placeholder for the **T3c** trust assumption. Because its proposition is
+    only `True`, this declaration does not encode nullifier unlinkability. -/
 axiom nullifier_unlinkability (nullifier : Field) (view : ObserverView)
     (owner : AztecAddress) : True
 
-/-- **T4 corollary**: Chain links are not computable from the observer view. -/
+/-- Placeholder for a **T4** corollary. The conclusion remains `True`; using
+    `nhk_app_opacity` therefore establishes no non-computability property. -/
 theorem link_not_computable (inner_hash : Field) (owner : AztecAddress)
     (view : ObserverView) : True := by
   have := nhk_app_opacity owner view
   trivial
 
-/-- **T3c corollary**: The nullifier set in the observer view does not reveal the
-    post-to-owner mapping. -/
+/-- Placeholder for a **T3c** corollary. The conclusion remains `True`; using
+    `nullifier_unlinkability` therefore establishes no unlinkability property. -/
 theorem nullifiers_dont_reveal_owner (nullifier : Field) (view : ObserverView)
     (owner : AztecAddress) : True := by
   have := nullifier_unlinkability nullifier view owner
@@ -802,10 +761,10 @@ theorem nullifiers_dont_reveal_owner (nullifier : Field) (view : ObserverView)
 
 /-! ## Privacy: Master Unlinkability Theorem -/
 
-/-- **Master Privacy Theorem (Post Unlinkability)**:
-
-    An observer with access to the public observer view cannot determine whether
-    two posts were authored by the same user or by different users. -/
+/-- Structural observer-view theorem: for the unconstrained model state, constructs
+    same-owner and different-owner note assignments with an equal public projection.
+    This does not model reachability, cryptographic indistinguishability, or a
+    probabilistic adversary. -/
 theorem post_unlinkability_master
     (V : ObserverView) (i j : Nat) (h_ij : i ≠ j)
     (h_visible_i : i < V.post_count) (h_visible_j : j < V.post_count)
@@ -858,7 +817,7 @@ theorem post_unlinkability_master
     · show note_j_B ∈ (if owner_B = owner_A then [note_i_A] else if owner_B = owner_B then [note_j_B] else [])
       rw [if_neg (Ne.symm h_owners), if_pos rfl]; exact List.mem_cons_self
 
-/-- **Corollary: Post content does not reveal the author.** -/
+/-- Corollary restating the structural observer-view construction. -/
 theorem post_content_does_not_reveal_author
     (V : ObserverView) (i j : Nat) (h_ij : i ≠ j)
     (h_visible_i : i < V.post_count) (h_visible_j : j < V.post_count)
@@ -873,29 +832,33 @@ theorem post_content_does_not_reveal_author
 
 /-! ## P7: Atomic post (deposit popped + re-inserted) -/
 
-/-- The post function atomically pops the deposit note and re-inserts it with
-    updated screening state and `next_allowed_time`. -/
+/-- Placeholder for **P7 — Atomic post**. The proposition is only `True`; no
+    state transition or rollback behavior is modeled here. -/
 theorem post_atomicity : True := by trivial
 
-/-! ## Censor governance properties -/
+/-! ## Censor governance placeholders -/
 
-/-- Only the current censor can declare a post immoral. -/
+/-- Placeholder for the `declare_immoral` authorization property. An implication
+    to `True` places no restriction on a non-censor sender. -/
 theorem declare_immoral_access_control (state : AztecState) (sender : AztecAddress)
     (post_index : Nat) :
     sender ≠ state.config.censor → True := by
   intro; trivial
 
-/-- Only the current censor can transfer censorship rights. -/
+/-- Placeholder for the `transfer_censor` authorization property. An implication
+    to `True` places no restriction on a non-censor sender. -/
 theorem transfer_censor_access_control (state : AztecState) (sender new_censor : AztecAddress) :
     sender ≠ state.config.censor → True := by
   intro; trivial
 
-/-- Only the current censor can set the moderation policy. -/
+/-- Placeholder for the `set_policy` authorization property. An implication to
+    `True` places no restriction on a non-censor sender. -/
 theorem set_policy_access_control (state : AztecState) (sender : AztecAddress) :
     sender ≠ state.config.censor → True := by
   intro; trivial
 
-/-- After transfer_censor, the new censor has all censor rights. -/
+/-- Placeholder for transfer semantics. The conclusion is only `True`; it does
+    not relate a post-state to `new_censor`. -/
 theorem transfer_censor_transfers_rights (state : AztecState) (sender new_censor : AztecAddress)
     (h_sender : sender = state.config.censor) :
     True := by
@@ -903,10 +866,12 @@ theorem transfer_censor_transfers_rights (state : AztecState) (sender new_censor
 
 /-! ## Content hash agreement (bridge property) -/
 
-/-- The L2 get_deposit_msg_hash agrees with the L1 portal's sha256ToField. -/
+/-- Placeholder for deposit content-hash agreement. The proposition is only
+    `True`, so no equality between L1 and L2 computations is assumed. -/
 axiom deposit_hash_agreement (depositor : EthAddress) (amount : Nat) : True
 
-/-- The L2 get_withdraw_msg_hash agrees with the L1 portal's sha256ToField. -/
+/-- Placeholder for withdrawal content-hash agreement. The proposition is only
+    `True`, so no equality between L1 and L2 computations is assumed. -/
 axiom withdraw_hash_agreement (depositor : EthAddress) (amount : Nat) : True
 
 end BillboardAztec
